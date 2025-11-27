@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Waldelf Kodex — Editor (GitHub Pages)</title>
+<meta name="description" content="Statischer Editor für Waldelf-Kodex. LocalStorage + optionaler Remote-Sync. Drag & Drop, Passwortschutz, Export/Import.">
+
+<style>
+:root{
+  --bg:#071018; --panel:#0f1720; --muted:#9aa6b2; --accent:#60a659; --accent-2:#7fc6a6; --paper:#f7fafc;
+  --radius:10px;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;color:var(--paper);background:linear-gradient(180deg,#071018,#0b1621);-webkit-font-smoothing:antialiased}
+.container{max-width:1100px;margin:20px auto;padding:18px;display:grid;grid-template-columns:1fr 340px;gap:18px;}
+header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.brand{font-weight:700;font-size:1.25rem}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{background:var(--accent);color:#062018;padding:8px 12px;border-radius:8px;border:0;cursor:pointer;font-weight:700}
+.btn.small{padding:6px 8px;font-size:0.9rem}
+.btn.warn{background:#f59e0b;color:#062018}
+.btn.danger{background:#ef4444;color:white}
+.panel{background:rgba(255,255,255,0.02);padding:12px;border-radius:var(--radius);min-height:60px}
+#sections{display:flex;flex-direction:column;gap:12px}
+.section{background:rgba(255,255,255,0.02);border-radius:10px;padding:12px;outline:none;display:block}
+.section[draggable="true"]{cursor:grab}
+.section:focus-within{box-shadow:0 0 0 3px rgba(96,166,89,0.12)}
+.section > .meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.title[contenteditable]{font-size:1.05rem;padding:4px;border-radius:6px}
+.content[contenteditable]{min-height:80px;padding:6px;border-radius:6px}
+.actions{display:flex;gap:6px}
+.kv{color:var(--muted);font-size:0.9rem}
+.sidebar{display:flex;flex-direction:column;gap:10px}
+textarea{width:100%;min-height:110px;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:#061218;color:var(--paper)}
+select,input{padding:8px;border-radius:6px;border:1px solid rgba(255,255,255,0.04);background:#061218;color:var(--paper)}
+.toast{position:fixed;right:18px;bottom:18px;background:rgba(0,0,0,0.7);color:white;padding:10px;border-radius:8px;display:none}
+.footer{grid-column:1/-1;color:var(--muted);font-size:0.9rem;margin-top:10px}
+@media (max-width:980px){.container{grid-template-columns:1fr;padding:12px} .sidebar{order:2}}
+a.small-link{color:var(--accent-2);text-decoration:none;font-size:0.9rem}
+.visually-hidden{position:absolute!important;height:1px;width:1px;overflow:hidden;clip:rect(1px,1px,1px,1px);white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="container" role="application" aria-label="Waldelf Kodex Editor">
+  <header>
+    <div class="brand" aria-hidden="false">Waldelf • Kodex Editor</div>
+    <div class="controls" role="toolbar" aria-label="Editor Steuerung">
+      <button id="addBtn" class="btn" title="Neuer Abschnitt">+ Neuer Abschnitt</button>
+      <button id="saveAllBtn" class="btn small" title="Abschnitte lokal speichern">Speichern</button>
+      <button id="exportBtn" class="btn small" title="Export als HTML">Export HTML</button>
+      <button id="exportJsonBtn" class="btn small" title="Export als JSON">Export JSON</button>
+      <button id="importJsonBtn" class="btn small warn" title="Importiere JSON">Import JSON</button>
+      <button id="lockToggleBtn" class="btn small" title="Bearbeitung sperren/entsperren">🔒 Sperren</button>
+      <button id="syncBtn" class="btn small" title="Mit Remote synchronisieren">Sync</button>
+    </div>
+  </header>
+
+  <!-- MAIN: Sections -->
+  <main class="panel" id="mainPanel" tabindex="-1">
+    <div id="sections" aria-live="polite"></div>
+    <div class="kv" id="status" role="status" aria-live="polite">Lade...</div>
+  </main>
+
+  <!-- SIDEBAR: Settings -->
+  <aside class="sidebar panel" aria-label="Einstellungen">
+    <div>
+      <label for="cssInput"><strong>Custom CSS</strong></label>
+      <textarea id="cssInput" aria-label="Eigenes CSS"></textarea>
+      <button id="applyCssBtn" class="btn small">CSS anwenden</button>
+    </div>
+
+    <div>
+      <label for="apiUrl"><strong>Remote API</strong></label>
+      <input id="apiUrl" placeholder="https://mein-server.example/api.php" aria-label="Remote API URL"/>
+      <input id="apiToken" placeholder="Optional: Bearer Token" aria-label="API Token"/>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button id="connectBtn" class="btn small">Verbinden</button>
+        <button id="clearRemoteBtn" class="btn small">Trennen</button>
+      </div>
+      <p class="kv">Remote-API muss CORS erlauben. (Siehe README)</p>
+    </div>
+
+    <div>
+      <label for="passwordInput"><strong>Passwortschutz</strong></label>
+      <input id="passwordInput" type="password" placeholder="Neues Passwort setzen" aria-label="Passwort setzen"/>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button id="setPassBtn" class="btn small">Setzen</button>
+        <button id="clearPassBtn" class="btn small danger">Löschen</button>
+      </div>
+      <p class="kv">Passwort sperrt die Bearbeitung im Browser (client-seitig).</p>
+    </div>
+
+    <div>
+      <label for="themeSelect"><strong>Theme</strong></label>
+      <select id="themeSelect" aria-label="Theme Auswahl">
+        <option value="dark">Dunkel</option>
+        <option value="light">Hell</option>
+        <option value="hc">High Contrast</option>
+      </select>
+    </div>
+
+    <div>
+      <button id="downloadSnapshot" class="btn small">Download Snapshot (HTML)</button>
+      <button id="clearLocalBtn" class="btn small danger">LocalStorage leeren</button>
+    </div>
+  </aside>
+
+  <div class="footer">Statische Version — Hostbar auf GitHub Pages. Remote-Sync optional (CORS + kompatible API benötigt).</div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* ======================
+   Statischer Editor JS
+   - LocalStorage primär
+   - Optionaler Remote Sync (API ähnlich wie api.php)
+   - Drag & Drop
+   - Passwortschutz (client-side, SHA-256)
+   ====================== */
+
+const STORAGE_KEY = 'waldelf_sections_v1';
+const CSS_KEY = 'waldelf_css_v1';
+const PASS_KEY = 'waldelf_passhash_v1';
+const REMOTE_KEY = 'waldelf_remote_v1';
+const THEME_KEY = 'waldelf_theme_v1';
+
+let sections = [];
+let locked = false;
+let remote = { url: null, token: null };
+
+const $ = sel => document.querySelector(sel);
+const toast = (msg, ms=2200) => {
+  const t = $('#toast'); t.textContent = msg; t.style.display='block'; setTimeout(()=> t.style.display='none', ms);
+};
+
+/* ---------- Utilities ---------- */
+async function sha256hex(str){
+  const enc = new TextEncoder();
+  const data = enc.encode(str);
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hash)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+/* ---------- Load / Persist ---------- */
+function loadLocal(){
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if(raw) {
+    try { sections = JSON.parse(raw); }
+    catch { sections = []; }
+  } else {
+    // Default starter content (can be replaced by your DB import)
+    sections = [
+      { id: 's1', title:'Grunddaten', content:'<p><strong>Rasse:</strong> Halbelf &middot; Alter: ~300</p>', position:0 },
+      { id: 's2', title:'Herkunft & Hintergrund', content:'<p>Kleines Wald-Dorf, harte Erziehung.</p>', position:1 },
+      { id: 's3', title:'Verhaltenskodex', content:'<ol><li>Höflichkeit</li><li>Schütze die Schwachen</li></ol>', position:2 }
+    ];
+    persistLocal();
+  }
+  // load css
+  const css = localStorage.getItem(CSS_KEY) || '';
+  $('#cssInput').value = css;
+  applyCss(css);
+  // load remote config
+  const rem = JSON.parse(localStorage.getItem(REMOTE_KEY)||'{}');
+  if(rem.url){ remote = rem; $('#apiUrl').value = rem.url; $('#apiToken').value = rem.token || ''; }
+  // load theme
+  const theme = localStorage.getItem(THEME_KEY) || 'dark';
+  $('#themeSelect').value = theme;
+  applyTheme(theme);
+}
+
+function persistLocal(){
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(sections));
+}
+
+/* ---------- Render ---------- */
+function render(){
+  const container = $('#sections');
+  container.innerHTML = '';
+  sections.sort((a,b)=> (a.position||0)-(b.position||0));
+  for(const s of sections){
+    const art = document.createElement('article');
+    art.className = 'section';
+    art.draggable = true;
+    art.dataset.id = s.id;
+    art.innerHTML = `
+      <div class="meta">
+        <div><h3 class="title" contenteditable="true" aria-label="Abschnitt Titel">${s.title}</h3></div>
+        <div class="actions">
+          <button class="btn small saveBtn">Speichern</button>
+          <button class="btn small" data-action="duplicate">Duplizieren</button>
+          <button class="btn small danger delBtn">Löschen</button>
+        </div>
+      </div>
+      <div class="content" contenteditable="true" aria-label="Abschnitt Inhalt">${s.content}</div>
+    `;
+    // events
+    const titleEl = art.querySelector('.title');
+    const contentEl = art.querySelector('.content');
+    const saveBtn = art.querySelector('.saveBtn');
+    const delBtn = art.querySelector('.delBtn');
+    art.addEventListener('dragstart', ev => ev.dataTransfer.setData('text/id', s.id));
+    art.addEventListener('dragover', ev => { ev.preventDefault(); art.style.opacity='0.8'; });
+    art.addEventListener('dragleave', ev => { art.style.opacity='1'; });
+    art.addEventListener('drop', ev => {
+      ev.preventDefault();
+      art.style.opacity='1';
+      const srcId = ev.dataTransfer.getData('text/id');
+      if(!srcId || srcId === s.id) return;
+      reorderByDrop(srcId, s.id);
+    });
+
+    // save
+    saveBtn.addEventListener('click', ()=> saveSingle(s.id, titleEl.innerText, contentEl.innerHTML));
+    // delete
+    delBtn.addEventListener('click', ()=> deleteSection(s.id));
+    // duplicate
+    art.querySelector('[data-action="duplicate"]').addEventListener('click', ()=> duplicateSection(s.id));
+
+    // keyboard save (ctrl/⌘ + Enter)
+    contentEl.addEventListener('keydown', ev => {
+      if((ev.ctrlKey||ev.metaKey) && ev.key === 'Enter') saveSingle(s.id, titleEl.innerText, contentEl.innerHTML);
+    });
+
+    container.appendChild(art);
+    // disable editing if locked
+    updateLockStateFor(articleToElements(art));
+  }
+}
+
+/* helpers */
+function articleToElements(art){
+  return { title: art.querySelector('.title'), content: art.querySelector('.content'), container: art };
+}
+
+/* ---------- CRUD ---------- */
+function newId(){ return 'local-' + Date.now() + '-' + Math.floor(Math.random()*9999); }
+
+function addSection(){
+  const id = newId();
+  const pos = sections.length;
+  sections.push({ id, title:'Neuer Abschnitt', content:'<p>Neuer Inhalt — klicke zum Bearbeiten.</p>', position: pos });
+  persistLocal();
+  render();
+  toast('Abschnitt hinzugefügt (local)');
+}
+
+function saveSingle(id, title, content){
+  const s = sections.find(x=>x.id===id);
+  if(s){ s.title = title; s.content = content; persistLocal(); toast('Lokal gespeichert'); }
+  // try remote save if configured
+  if(remote.url && !id.startsWith('local-')) remoteSave('save', { id, title, content });
+}
+
+function deleteSection(id){
+  if(!confirm('Abschnitt wirklich löschen?')) return;
+  sections = sections.filter(s=>s.id !== id);
+  // reindex positions
+  sections.forEach((s,i)=> s.position = i);
+  persistLocal();
+  render();
+  // remote delete
+  if(remote.url && !id.startsWith('local-')) remoteSave('delete', { id });
+  toast('Gelöscht');
+}
+
+function duplicateSection(id){
+  const s = sections.find(x=>x.id===id);
+  if(!s) return;
+  const copy = Object.assign({}, s, { id: newId(), title: s.title + ' (Kopie)', position: sections.length });
+  sections.push(copy);
+  persistLocal();
+  render();
+  toast('Dupliziert');
+}
+
+/* ---------- Reorder ---------- */
+function reorderByDrop(srcId, destId){
+  const srcIndex = sections.findIndex(s=>s.id===srcId);
+  const destIndex = sections.findIndex(s=>s.id===destId);
+  if(srcIndex < 0 || destIndex < 0) return;
+  const [item] = sections.splice(srcIndex,1);
+  sections.splice(destIndex,0,item);
+  sections.forEach((s,i)=> s.position = i);
+  persistLocal();
+  render();
+  // remote reorder
+  if(remote.url) remoteSave('reorder', { positions: sections.map(s=> s.id) });
+  toast('Reihenfolge gespeichert');
+}
+
+/* ---------- Export / Import ---------- */
+function exportHTML(){
+  let html = '<!doctype html><html><head><meta charset="utf-8"><title>Waldelf Kodex</title></head><body>';
+  sections.sort((a,b)=> (a.position||0)-(b.position||0)).forEach(s=> {
+    html += `<section><h2>${escapeHtml(s.title)}</h2>${s.content}</section>\n`;
+  });
+  html += '</body></html>';
+  const blob = new Blob([html], { type:'text/html' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'waldelf_kodex_export.html'; a.click();
+  URL.revokeObjectURL(url);
+  toast('Export (HTML) erstellt');
+}
+
+function exportJSON(){
+  const data = JSON.stringify({ sections }, null, 2);
+  const blob = new Blob([data], { type:'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'waldelf_kodex_export.json'; a.click();
+  URL.revokeObjectURL(url);
+  toast('Export (JSON) erstellt');
+}
+
+function importJSON(){
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'application/json';
+  inp.onchange = ev => {
+    const f = ev.target.files[0];
+    if(!f) return;
+    const r = new FileReader();
+    r.onload = () => {
+      try {
+        const obj = JSON.parse(r.result);
+        if(obj.sections && Array.isArray(obj.sections)){
+          sections = obj.sections.map((s,i)=> ({ ...s, position: i }));
+          persistLocal();
+          render();
+          toast('Importiert');
+        } else alert('Ungültiges JSON: erwartet { sections: [...] }');
+      } catch(e){ alert('Fehler beim Parsen: ' + e.message); }
+    };
+    r.readAsText(f);
+  };
+  inp.click();
+}
+
+/* ---------- Remote sync (optional) ---------- */
+async function remoteSave(action, payload){
+  // remote.url and remote.token expected
+  if(!remote.url) return;
+  try {
+    const form = new FormData();
+    form.append('action', action);
+    if(action === 'save') {
+      form.append('id', payload.id); form.append('title', payload.title); form.append('content', payload.content);
+    } else if(action === 'add') {
+      form.append('title', payload.title); form.append('content', payload.content);
+    } else if(action === 'delete') {
+      form.append('id', payload.id);
+    } else if(action === 'reorder') {
+      form.append('positions', JSON.stringify(payload.positions));
+    }
+    const headers = remote.token ? { 'Authorization': 'Bearer ' + remote.token } : {};
+    const res = await fetch(remote.url, { method:'POST', body: form, headers });
+    const j = await res.json();
+    if(!j.ok) console.warn('Remote save fail', j);
+    else console.log('Remote OK', action);
+  } catch(e){
+    console.warn('Remote error', e);
+  }
+}
+
+async function remoteLoadAll(){
+  if(!remote.url) { toast('Keine Remote-URL gesetzt'); return; }
+  try {
+    const url = remote.url + '?action=load';
+    const headers = remote.token ? { 'Authorization': 'Bearer ' + remote.token } : {};
+    const res = await fetch(url, { headers });
+    const j = await res.json();
+    if(j.ok && j.sections){
+      // adapt server ids to local usage
+      sections = j.sections.map((s,i)=> ({ id: String(s.id), title: s.title, content: s.content, position: i }));
+      persistLocal();
+      render();
+      toast('Remote geladen');
+    } else {
+      toast('Remote Antwort ungültig');
+    }
+  } catch(e){
+    toast('Remote nicht erreichbar');
+  }
+}
+
+/* ---------- CSS / Theme / Password ---------- */
+function applyCss(css){
+  let tag = document.getElementById('userCss');
+  if(!tag){ tag = document.createElement('style'); tag.id = 'userCss'; document.head.appendChild(tag); }
+  tag.innerHTML = css || '';
+  localStorage.setItem(CSS_KEY, css || '');
+  toast('CSS angewendet');
+}
+
+function applyTheme(theme){
+  localStorage.setItem(THEME_KEY, theme);
+  if(theme === 'light'){
+    document.documentElement.style.background = '#fafafa';
+    document.documentElement.style.color = '#111';
+  } else if(theme === 'hc'){
+    document.documentElement.style.background = '#000';
+    document.documentElement.style.color = '#fff';
+  } else {
+    document.documentElement.style.background = '';
+    document.documentElement.style.color = '';
+  }
+}
+
+async function setPasswordFromInput(){
+  const pass = $('#passwordInput').value;
+  if(!pass){ alert('Gib ein Passwort ein'); return; }
+  const hash = await sha256hex(pass);
+  localStorage.setItem(PASS_KEY, hash);
+  $('#passwordInput').value = '';
+  locked = true;
+  updateLockUI();
+  toast('Passwort gesetzt — Bearbeitung gesperrt');
+}
+
+async function clearPassword(){
+  if(!confirm('Passwort entfernen? Danach ist kein Schutz mehr aktiv.')) return;
+  localStorage.removeItem(PASS_KEY);
+  locked = false;
+  updateLockUI();
+  toast('Passwort gelöscht');
+}
+
+async function toggleLock(){
+  const stored = localStorage.getItem(PASS_KEY);
+  if(!stored){
+    // set directly
+    await setPasswordFromInput();
+    return;
+  }
+  if(locked){
+    // ask for password to unlock
+    const p = prompt('Passwort zum Entsperren eingeben:');
+    if(!p) return;
+    const hash = await sha256hex(p);
+    if(hash === stored){ locked = false; updateLockUI(); toast('Entsperrt'); }
+    else alert('Falsches Passwort');
+  } else {
+    // lock (require pass to exist)
+    locked = true;
+    updateLockUI();
+    toast('Gesperrt');
+  }
+}
+
+function updateLockUI(){
+  const lockedNow = locked || !!localStorage.getItem(PASS_KEY) && locked;
+  $('#lockToggleBtn').textContent = locked ? '🔓 Entsperren' : (localStorage.getItem(PASS_KEY) ? '🔒 Sperren' : '🔒 Sperren');
+  // disable contenteditable
+  document.querySelectorAll('.title, .content').forEach(el=>{
+    el.contentEditable = (!locked).toString();
+    el.setAttribute('aria-disabled', locked ? 'true' : 'false');
+  });
+}
+
+/* ---------- Helpers ---------- */
+function escapeHtml(unsafe){ return unsafe.replace(/[&<"']/g, function(m){ return ({'&':'&amp;','<':'&lt;','"':'&quot;',"'":'&#039;'}[m]); }); }
+
+/* ---------- Initialize UI bindings ---------- */
+document.getElementById('addBtn').addEventListener('click', addSection);
+document.getElementById('saveAllBtn').addEventListener('click', ()=> { document.querySelectorAll('.saveBtn').forEach(b=>b.click()); toast('Alle gespeichert'); });
+document.getElementById('exportBtn').addEventListener('click', exportHTML);
+document.getElementById('exportJsonBtn').addEventListener('click', exportJSON);
+document.getElementById('importJsonBtn').addEventListener('click', importJSON);
+document.getElementById('applyCssBtn').addEventListener('click', ()=> applyCss($('#cssInput').value));
+document.getElementById('downloadSnapshot').addEventListener('click', exportHTML);
+document.getElementById('clearLocalBtn').addEventListener('click', ()=> { if(confirm('LocalStorage wirklich löschen?')) { localStorage.clear(); location.reload(); } });
+
+document.getElementById('setPassBtn').addEventListener('click', setPasswordFromInput);
+document.getElementById('clearPassBtn').addEventListener('click', clearPassword);
+document.getElementById('lockToggleBtn').addEventListener('click', toggleLock);
+
+document.getElementById('connectBtn').addEventListener('click', ()=> {
+  const url = $('#apiUrl').value.trim();
+  const token = $('#apiToken').value.trim();
+  if(!url) return alert('Bitte API-URL angeben');
+  remote = { url, token }; localStorage.setItem(REMOTE_KEY, JSON.stringify(remote));
+  toast('Remote konfiguriert');
+  // try load
+  remoteLoadAll();
+});
+document.getElementById('clearRemoteBtn').addEventListener('click', ()=> {
+  remote = { url:null, token:null }; localStorage.removeItem(REMOTE_KEY); $('#apiUrl').value=''; $('#apiToken').value=''; toast('Remote getrennt');
+});
+document.getElementById('syncBtn').addEventListener('click', ()=> {
+  // push local to remote by iterating through sections:
+  if(!remote.url) return toast('Kein Remote konfiguriert');
+  // attempt: for local items with numeric server ids skip; here we do reorder/save for all
+  sections.forEach(s => {
+    if(String(s.id).startsWith('local-')){
+      // create remote section (add)
+      const form = new FormData();
+      form.append('action','add'); form.append('title', s.title); form.append('content', s.content);
+      fetch(remote.url, { method:'POST', body: form, headers: remote.token ? { 'Authorization':'Bearer '+remote.token } : {} })
+        .then(r=>r.json()).then(j=>{
+          if(j.ok && j.id){
+            s.id = String(j.id); // update local to server id
+            persistLocal();
+          }
+        }).catch(()=>{});
+    } else {
+      // normal save
+      remoteSave('save', { id: s.id, title: s.title, content: s.content });
+    }
+  });
+  // send reorder
+  remoteSave('reorder', { positions: sections.map(s=> s.id) });
+  toast('Sync gestartet (asynchron)');
+});
+
+document.getElementById('themeSelect').addEventListener('change', (e)=> applyTheme(e.target.value));
+
+/* ---------- Startup ---------- */
+(async function init(){
+  loadLocal();
+  render();
+  // initial lock UI
+  locked = !!localStorage.getItem(PASS_KEY);
+  updateLockUI();
+  $('#status').textContent = 'Bereit — LocalStorage geladen';
+})();
+</script>
+
+</body>
+</html>
